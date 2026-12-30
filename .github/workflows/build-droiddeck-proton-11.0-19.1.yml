@@ -342,7 +342,7 @@ jobs:
           cat > $GITHUB_WORKSPACE/profile.json << EOF
           {
             "type": "Proton",
-            "versionName": "11.0-19.1-${ARCH_NAME}-ntsync",
+            "versionName": "11.0-19.1-${ARCH_NAME}",
             "versionCode": 22,
             "description": "${DESC}",
             "files": [],
@@ -358,7 +358,7 @@ jobs:
           cat > $GITHUB_WORKSPACE/profile-wine.json << EOF
           {
             "type": "Wine",
-            "versionName": "11.0-19.1-${ARCH_NAME}-ntsync",
+            "versionName": "11.0-19.1-${ARCH_NAME}",
             "versionCode": 22,
             "description": "${DESC_WINE}",
             "files": [],
