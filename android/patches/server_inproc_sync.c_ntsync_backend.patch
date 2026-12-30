@@ -1,0 +1,55 @@
+diff --git a/server/inproc_sync.c b/server/inproc_sync.c
+index 96f89b7..815533b 100644
+--- a/server/inproc_sync.c
++++ b/server/inproc_sync.c
+@@ -66,6 +66,18 @@ int ntsync_userspace_active(void)
+ #include <sys/stat.h>
+ #include <unistd.h>
+
++/* Only change an explicit NTSYNC request. The regular fallback must also
++ * skip the device if the requested userspace backend fails to initialize. */
++static int force_userspace_ntsync(void)
++{
++#ifdef __ANDROID__
++    const char *no_kernel = getenv( "PROTON_NO_KERNEL_NTSYNC" );
++    return no_kernel && atoi( no_kernel ) && ntsync_opt_in_requested();
++#else
++    return 0;
++#endif
++}
++
+ #ifdef __ANDROID__
+ /* WINENTSYNC=1 opt-in. Returns a usable /dev/ntsync fd, 0 for the userspace
+  * backend, or -1 (not requested, disabled by PROTON_NO_NTSYNC, or no backend
+@@ -79,7 +91,8 @@ int ntsync_opt_in_device_fd(void)
+         fd = -1;
+         if (ntsync_opt_in_requested())
+         {
+-            int dev = open( "/dev/ntsync", O_CLOEXEC | O_RDONLY );
++            int force_userspace = force_userspace_ntsync();
++            int dev = force_userspace ? -1 : open( "/dev/ntsync", O_CLOEXEC | O_RDONLY );
+             if (dev >= 0)
+             {
+                 /* the node can exist but be unusable (SELinux, seccomp): probe it */
+@@ -104,7 +117,10 @@ int ntsync_opt_in_device_fd(void)
+                 {
+                     fd = 0;  /* no device fd: objects live in a shared-memory region */
+                     ntsync_userspace = 1;
+-                    fprintf( stderr, "ntsync: WINENTSYNC set, no usable /dev/ntsync, using userspace ntsync.\n" );
++                    if (force_userspace)
++                        fprintf( stderr, "ntsync: PROTON_NO_KERNEL_NTSYNC set, using userspace ntsync.\n" );
++                    else
++                        fprintf( stderr, "ntsync: WINENTSYNC set, no usable /dev/ntsync, using userspace ntsync.\n" );
+                 }
+                 else
+                     fprintf( stderr, "ntsync: WINENTSYNC set but userspace ntsync init failed (%d); "
+@@ -127,7 +143,8 @@ int get_inproc_device_fd(void)
+         else
+ #endif
+         {
+-        if (getenv( "PROTON_NO_NTSYNC" ) && atoi(getenv( "PROTON_NO_NTSYNC" )))
++        if (force_userspace_ntsync() ||
++            (getenv( "PROTON_NO_NTSYNC" ) && atoi(getenv( "PROTON_NO_NTSYNC" ))))
+             fd = -1;
+         else
+             fd = open( "/dev/ntsync", O_CLOEXEC | O_RDONLY );

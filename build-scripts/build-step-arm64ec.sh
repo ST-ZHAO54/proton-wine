@@ -331,6 +331,7 @@ do
 	  "server_esync.h.patch"
 	  # userspace ntsync, OPT-IN at runtime (WINENTSYNC=1); must follow esync
 	  "ntsync_userspace.patch"
+	  "server_inproc_sync.c_ntsync_backend.patch"
 
       # v15 (2026-10-23)
       # FEX unixlib: Valve's load_unixlib_by_name set the extension one byte early for an
@@ -563,6 +564,7 @@ do
       "dlls/win32u/menu.c|win10_menu_colors( menu_bar|Windows 10 style menu highlight and separators"
       "dlls/ntdll/unix/esync.c|ESYNC_AUTO_EVENT|esync re-added to Wine-11 (Proton 11 dropped it upstream)"
       "server/esync.c|esync: up and running|esync server side re-added to Wine-11"
+      "server/inproc_sync.c|PROTON_NO_KERNEL_NTSYNC set, using userspace ntsync|optional userspace-only ntsync (server)"
       "server/inproc_sync.c|WINENTSYNC set, no usable /dev/ntsync, using userspace ntsync|userspace ntsync, opt-in via WINENTSYNC=1 (server)"
       "dlls/ntdll/unix/esync.c|if (ntsync_opt_in_active) return 0;|esync steps aside only under the WINENTSYNC opt-in (client)"
       "dlls/ntdll/unix/sync.c|userspace_wait_objs|userspace ntsync wait path (client)"
