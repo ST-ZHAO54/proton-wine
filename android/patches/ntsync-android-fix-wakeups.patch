@@ -1,0 +1,132 @@
+--- a/src/core.rs
++++ b/src/core.rs
+@@ -264,6 +264,10 @@
+ #[inline]
+ fn ld32(p: &u32) -> u32 {
+     unsafe { (&*(p as *const u32 as *const AtomicU32)).load(Ordering::Acquire) }
++}
++#[inline]
++fn st32_rel(p: &u32, v: u32) {
++    unsafe { (&*(p as *const u32 as *const AtomicU32)).store(v, Ordering::Release) }
+ }
+ #[inline]
+ fn ld64(p: &u64) -> u64 {
+@@ -533,7 +537,7 @@
+         let obj = (*node).obj;
+         let slot = r.slot_ptr(obj);
+         if (*node).obj_prev == NIL {
+-            (*slot).waiter_head = (*node).obj_next;
++            st32_rel(&(*slot).waiter_head, (*node).obj_next);
+         } else {
+             (*r.node_ptr((*node).obj_prev)).obj_next = (*node).obj_next;
+         }
+@@ -561,7 +565,7 @@
+         if old_head != NIL {
+             (*r.node_ptr(old_head)).obj_prev = idx;
+         }
+-        (*slot).waiter_head = idx;
++        st32_rel(&(*slot).waiter_head, idx);
+     }
+ }
+ 
+@@ -593,6 +597,10 @@
+ /// by the waiter re-checking acquirability under the region lock before it
+ /// sleeps (registration and wake walks are mutually exclusive).
+ fn wake_waiters_if_any(r: &Region, obj_idx: u32) {
++    // Pair with the waiter's SeqCst fence between registration and try_satisfy:
++    // prevent ARM64 StoreLoad reordering of the signaler's AcqRel state CAS
++    // past this waiter_head read.
++    std::sync::atomic::fence(Ordering::SeqCst);
+     let slot = unsafe { &*r.slot_ptr(obj_idx) };
+     if ld32(&slot.waiter_head) == NIL {
+         return;
+@@ -1174,13 +1182,21 @@
+ /// wholesale (we own it, nobody else can mutate it); semaphore count is
+ /// incremented back (concurrent releases must not be lost); an auto-reset
+ /// event is re-signaled.
+-fn rollback_acquire(slot: &Slot, owner: u32, owner_dead_was: bool) {
++fn rollback_acquire(r: &Region, obj_idx: u32, slot: &Slot, owner: u32, owner_dead_was: bool, locked: bool) {
++    let wake = |r: &Region, obj_idx: u32| {
++        if locked {
++            wake_object(r, obj_idx);
++        } else {
++            wake_waiters_if_any(r, obj_idx);
++        }
++    };
+     match slot.obj_type {
+         TYPE_SEM => loop {
+             let w = ld64(&slot.w0);
+             let count = w as u32;
+             let max = (w >> 32) as u32;
+             if cas64(&slot.w0, w, pack_sem(count + 1, max)).is_ok() {
++                wake(r, obj_idx);
+                 return;
+             }
+         },
+@@ -1190,6 +1206,7 @@
+             if count == 1 {
+                 // We hold the only reference: restore the empty state.
+                 if cas64(&slot.w0, w, pack_mutex(0, 0, owner_dead_was)).is_ok() {
++                    wake(r, obj_idx);
+                     return;
+                 }
+             } else {
+@@ -1205,6 +1222,7 @@
+             // Only auto-reset events were mutated (signaled 1 -> 0).
+             if (w >> 32) == 0 && (w as u32) == 0 {
+                 if cas64(&slot.w0, w, w | 1).is_ok() {
++                    wake(r, obj_idx);
+                     return;
+                 }
+             } else {
+@@ -1432,6 +1450,7 @@
+     owner: u32,
+     entry_seqs: &[u64; MAX_WAIT_COUNT],
+     all: bool,
++    locked: bool,
+ ) -> Option<WaitOutcome> {
+     if !all {
+         for (i, h) in handles.iter().enumerate() {
+@@ -1464,10 +1483,14 @@
+                 None => {
+                     for a in &acquired[..n_acquired] {
+                         let &(j, od) = unsafe { a.assume_init_ref() };
++                        let obj_idx = handles[j] & INDEX_MASK;
+                         rollback_acquire(
+-                            unsafe { &*r.slot_ptr(handles[j] & INDEX_MASK) },
++                            r,
++                            obj_idx,
++                            unsafe { &*r.slot_ptr(obj_idx) },
+                             owner,
+                             od,
++                            locked,
+                         );
+                     }
+                     return None;
+@@ -1524,7 +1547,7 @@
+                 };
+             }
+         }
+-        if let Some(outcome) = try_satisfy(r, handles, owner, &entry_seqs, all) {
++        if let Some(outcome) = try_satisfy(r, handles, owner, &entry_seqs, all, false) {
+             stat_bump(1); // wait_fast_ok
+             return outcome;
+         }
+@@ -1631,7 +1654,7 @@
+         std::sync::atomic::fence(Ordering::SeqCst);
+ 
+         // Authoritative acquire attempt.
+-        if let Some(outcome) = try_satisfy(r, handles, owner, &entry_seqs, all) {
++        if let Some(outcome) = try_satisfy(r, handles, owner, &entry_seqs, all, true) {
+             waiter_cleanup(r, &mut nodes);
+             return outcome;
+         }
+@@ -1703,7 +1726,7 @@
+                     is_locked(unsafe { &*r.slot_ptr(h & INDEX_MASK) }, owner, entry_seqs[i])
+                 }));
+                 if peek {
+-                    if let Some(outcome) = try_satisfy(r, handles, owner, &entry_seqs, all) {
++                    if let Some(outcome) = try_satisfy(r, handles, owner, &entry_seqs, all, false) {
+                         stat_bump(13); // spin_wins
+                         if let Ok(g) = r.lock_guard() {
+                             waiter_cleanup(r, &mut nodes);
