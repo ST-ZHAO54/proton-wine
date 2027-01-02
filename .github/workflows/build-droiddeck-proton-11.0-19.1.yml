@@ -195,6 +195,7 @@ jobs:
           NTSYNC_ANDROID_DIR: ${{ github.workspace }}/_deps/ntsync-android
         run: |
           test "$(git -C "$NTSYNC_ANDROID_DIR" rev-parse HEAD)" = 7ce6435e5979b1cb5341aa4b299f31e8937fe121
+          git -C "$NTSYNC_ANDROID_DIR" apply "$GITHUB_WORKSPACE/android/patches/ntsync-android-fix-wakeups.patch"
           if [ "${{ matrix.arch }}" == "x86_64" ]; then
             bash build-scripts/build-step-x86_64.sh --build-ntsync-android
           else
